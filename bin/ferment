@@ -237,9 +237,10 @@ cmd_up() {
     [ -z "$host" ] && continue
     if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" true 2>/dev/null; then
       warn "SSH to ${host} is not ready (no keys configured or host unreachable)"
-      # [ -t 0 ] is always false here because the while loop's stdin is the
-      # herestring. Use /dev/tty to reach the controlling terminal directly.
-      if [ -e /dev/tty ]; then
+      # The while loop's stdin is the herestring so [ -t 0 ] is always false.
+      # Check stdout ([ -t 1 ]) to detect an interactive terminal; use /dev/tty
+      # for the actual prompt/read so it bypasses any stdout redirect.
+      if [ -t 1 ] && [ -e /dev/tty ]; then
         printf "  Proceed anyway? [y/N] " > /dev/tty
         read -r ans < /dev/tty
         case "$ans" in [Yy]*) ;; *) exit 1 ;; esac

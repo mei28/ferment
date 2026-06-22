@@ -65,6 +65,15 @@ last_call() {
   grep -q "^project start$" "$STUB_MUTAGEN_LOG"
 }
 
+@test "up blocks when SSH pre-flight fails (non-interactive)" {
+  run_ferment init demo
+  [ "$status" -eq 0 ]
+
+  STUB_SSH_EXITCODE=1 run_ferment up
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not ready"* ]]
+}
+
 @test "down delegates to terminate (auto-discovery, no flag)" {
   run_ferment down
   [ "$status" -eq 0 ]
