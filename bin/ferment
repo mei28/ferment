@@ -172,12 +172,83 @@ EOF
   info "start it:        ${C_CYAN}${SELF} up${C_RESET}"
 }
 
+# Parse sync session names from the current project file (skips "defaults:").
+_parse_session_names() {
+  awk '
+    /^sync:/{in_sync=1; next}
+    in_sync && /^  [a-zA-Z0-9][^:]*:/{
+      name=$0; gsub(/^[[:space:]]*/,"",name); gsub(/:.*$/,"",name)
+      if (name != "defaults") print name
+    }
+    in_sync && /^[^ ]/{in_sync=0}
+  ' "$project_file"
+}
+
+# Extract unique SSH hosts from beta: URLs in the project file.
+# Handles [user@]host:/path and ssh://[user@]host/path; skips local paths.
+_beta_ssh_hosts() {
+  local raw
+  raw=$(grep -E '^\s+beta:\s' "$project_file" 2>/dev/null || true)
+  [ -z "$raw" ] && return 0
+  printf '%s\n' "$raw" \
+    | sed 's/.*beta:[[:space:]]*//' | tr -d "\"'" \
+    | while IFS= read -r url; do
+        case "$url" in
+          ssh://*)
+            rest="${url#ssh://}"; printf '%s\n' "${rest%%/*}" ;;
+          ./*|/*)  ;;
+          ~*)      ;;
+          *:*)
+            if printf '%s' "$url" | grep -qE '^([^/@:]+@)?[^/@:]+:/'; then
+              printf '%s\n' "${url%%:*}"
+            fi ;;
+        esac
+      done | sort -u
+}
+
 cmd_up() {
   locate_project
   if [ -z "$project_file" ]; then
     warn "no project file in cwd. Create one with: ${SELF} init"
     exit 1
   fi
+
+  # Guard 1: refuse to start if this project's sessions already exist.
+  local names existing name
+  names=$(_parse_session_names)
+  if [ -n "$names" ]; then
+    existing=$(run mutagen sync list --template '{{range .}}{{.Name}}
+{{end}}' 2>/dev/null || true)
+    while IFS= read -r name; do
+      [ -z "$name" ] && continue
+      if printf '%s\n' "$existing" | grep -qxF "$name"; then
+        warn "session '${name}' already exists — run '${SELF} down' first, or check status:"
+        cmd_st || true
+        exit 1
+      fi
+    done <<< "$names"
+  fi
+
+  # Guard 2: SSH pre-flight — confirm if remote host is not reachable without
+  # interactive auth (BatchMode=yes). Prompts on TTY; hard-fails in scripts.
+  local host hosts
+  hosts=$(_beta_ssh_hosts)
+  while IFS= read -r host; do
+    [ -z "$host" ] && continue
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" true 2>/dev/null; then
+      warn "SSH to ${host} is not ready (no keys configured or host unreachable)"
+      # [ -t 0 ] is always false here because the while loop's stdin is the
+      # herestring. Use /dev/tty to reach the controlling terminal directly.
+      if [ -e /dev/tty ]; then
+        printf "  Proceed anyway? [y/N] " > /dev/tty
+        read -r ans < /dev/tty
+        case "$ans" in [Yy]*) ;; *) exit 1 ;; esac
+      else
+        exit 1
+      fi
+    fi
+  done <<< "$hosts"
+
   # `mutagen project` auto-discovers mutagen.yml / mutagen.yaml in cwd.
   run mutagen project start
   ok "project started"
