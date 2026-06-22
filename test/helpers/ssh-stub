@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stub `ssh` used by ferment's bats tests.
+# Guard 2 (SSH pre-flight) calls `ssh -o BatchMode=yes ... host true`; this
+# stub lets tests control the outcome via an env var:
+#
+#   STUB_SSH_EXITCODE   0 (default, reachable) | non-zero (unreachable)
+exit "${STUB_SSH_EXITCODE:-0}"
