@@ -13,6 +13,13 @@ the project tries to follow [SemVer](https://semver.org/).
   no longer recognized — rename any existing `ferment.yml` to
   `mutagen.yml`. `up` / `down` now rely on `mutagen project`'s
   auto-discovery and no longer pass `--project-file`.
+- **BREAKING**: `flush` / `pause` / `resume` / `reset` with no session
+  argument now act on the **current project's** sessions instead of `--all`
+  (every session on the daemon). ferment reads the project identifier that
+  `mutagen project start` writes to `<project_file>.lock` and selects
+  sessions via the `io.mutagen.project` label. Run them from a project
+  directory, or pass an explicit session name to target one session
+  regardless of project.
 
 ### Added
 - `uninstall.sh` — counterpart to `install.sh`. Scans well-known prefixes
@@ -20,6 +27,13 @@ the project tries to follow [SemVer](https://semver.org/).
   `command -v ferment`), removes the binary and the completions
   `install.sh` placed, and points Homebrew / nix users at their native
   uninstall commands. Prompts for confirmation; `FERMENT_FORCE=1` skips.
+
+### Fixed
+- `st` (and `watch`, `why`, `pick`) showed **all** sync sessions on the
+  daemon, not just the current project's — confusing when several projects
+  used ferment at once. Status and detail views are now scoped to the
+  current directory's project, consistent with `up` / `down`, and warn+exit
+  when run outside a project directory. ([#3](https://github.com/mei28/ferment/issues/3))
 
 ## [0.1.0] - 2026-05-26
 

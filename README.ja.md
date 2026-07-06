@@ -77,7 +77,7 @@ ferment edit             # alpha/beta を実環境に書き換える
 ferment up               # 全 sync を起動
 ferment st               # 1 行サマリ
 ferment watch            # 2 秒おきに自動更新 (Ctrl-C で抜ける)
-ferment flush            # 即時 flush (--all)
+ferment flush            # このプロジェクトのセッションを即時 flush
 ferment down             # 停止
 ```
 
@@ -98,6 +98,13 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
 「いま sync してるのか・止まってるのか・動きっぱなしか・反映途中か・どこからどこへ」
 が 1 行で全部読めます。
 
+`st`（および `watch` / `why` / `pick`、引数なしの `flush` / `pause` / `resume` / `reset`）は、
+カレントディレクトリのプロジェクトに閉じて動きます。
+daemon 上の全セッションではなく、そのプロジェクトのセッションだけを表示・操作します。
+プロジェクトディレクトリの外で実行すると、警告して終了します。
+`flush` / `pause` / `resume` / `reset` / `why` にセッション名を明示すると、
+カレントプロジェクトに関係なくそのセッションを対象にします。
+
 ## サブコマンド一覧
 
 | コマンド | 中身 |
@@ -110,7 +117,7 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
 | `ferment watch` | 2 秒ごとに更新 |
 | `ferment mon` | `mutagen sync monitor` (生ストリーム) |
 | `ferment why [session]` | `mutagen sync list --long` |
-| `ferment flush [session]` | flush (省略時 `--all`) |
+| `ferment flush [session]` | flush (省略時はこのプロジェクトのセッション) |
 | `ferment pause / resume / reset` | 同上 |
 | `ferment pick` | fzf でセッション 1 件選択 |
 | `ferment edit` | `$EDITOR` で project ファイル |
@@ -131,8 +138,8 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
   出力例:
 
   ```
-  $ mutagen sync flush --all
-  ✓ flush all sessions
+  $ mutagen sync flush --label-selector io.mutagen.project=proj_abc123…
+  ✓ flush this project's sessions
   ```
 
 ## シェル補完

@@ -73,6 +73,52 @@ locate_project() {
   fi
 }
 
+# ---------- project scoping ----------
+#
+# `mutagen project start` generates a random project identifier, writes it to
+# `<project_file>.lock`, and stamps every session it creates with the label
+# `io.mutagen.project=<identifier>`. Reading that identifier back lets status
+# and sync ops act on *this* project's sessions only, instead of every
+# session on the daemon — exactly how `mutagen project terminate` scopes
+# itself. See https://github.com/mei28/ferment/issues/3
+MUTAGEN_PROJECT_LABEL="io.mutagen.project"
+
+# Require a project file in cwd; warn and exit otherwise (like up/down).
+require_project() {
+  locate_project
+  if [ -z "$project_file" ]; then
+    warn "no project file in cwd  (run from a project dir, or create one with '${SELF} init')"
+    exit 1
+  fi
+}
+
+# Emit the standard "project exists but hasn't been started" message.
+warn_not_started() { warn "project not started  (start it with '${SELF} up')"; }
+
+# Read the running project's identifier (written by `mutagen project start`)
+# from its lock file into $project_id. Empty when the project isn't started.
+project_id=""
+read_project_id() {
+  project_id=""
+  local lock="${project_file}.lock"
+  [ -f "$lock" ] || return 0
+  project_id=$(tr -d '[:space:]' < "$lock")
+}
+
+# Build the --label-selector flags that restrict a `mutagen sync` command to
+# the current project into the global array `sync_scope`. Requires a project
+# file (else warn+exit via require_project). Returns non-zero — leaving
+# sync_scope empty — when the project exists but hasn't been started yet.
+sync_scope=()
+project_scope() {
+  require_project
+  read_project_id
+  sync_scope=()
+  [ -n "$project_id" ] || return 1
+  sync_scope=(--label-selector "${MUTAGEN_PROJECT_LABEL}=${project_id}")
+  return 0
+}
+
 # ---------- help ----------
 
 cmd_help() {
@@ -95,10 +141,10 @@ ${C_BOLD}Status${C_RESET}
   ${C_CYAN}why${C_RESET} [session]    detail view (conflicts / problems / scan stats)
 
 ${C_BOLD}Sync ops${C_RESET}
-  ${C_CYAN}flush${C_RESET} [session]  flush now (defaults to --all)
-  ${C_CYAN}pause${C_RESET} [session]  pause     (defaults to --all)
-  ${C_CYAN}resume${C_RESET} [session] resume    (defaults to --all)
-  ${C_CYAN}reset${C_RESET} [session]  reset     (defaults to --all)
+  ${C_CYAN}flush${C_RESET} [session]  flush now (defaults to this project)
+  ${C_CYAN}pause${C_RESET} [session]  pause     (defaults to this project)
+  ${C_CYAN}resume${C_RESET} [session] resume    (defaults to this project)
+  ${C_CYAN}reset${C_RESET} [session]  reset     (defaults to this project)
   ${C_CYAN}pick${C_RESET}             fzf-pick a session name (to stdout)
 
 ${C_BOLD}Config${C_RESET}
@@ -195,15 +241,21 @@ cmd_reload() {
 }
 
 # Pretty one-line status. Uses --template so column widths don't matter.
+# Scoped to the current project (see project_scope).
 cmd_st() {
+  if ! project_scope; then
+    warn_not_started
+    return 0
+  fi
+
   local tmpl
   tmpl='{{range .}}{{.Name}}|{{.Alpha.URL}}|{{.Beta.URL}}|{{if .Alpha.Connected}}Y{{else}}N{{end}}|{{if .Beta.Connected}}Y{{else}}N{{end}}|{{.Status}}|{{len .Conflicts}}|{{len .AlphaState.Problems}}|{{len .BetaState.Problems}}
 {{end}}'
 
   local out
-  if ! out=$(run mutagen sync list --template "$tmpl" 2>/dev/null); then
+  if ! out=$(run mutagen sync list "${sync_scope[@]}" --template "$tmpl" 2>/dev/null); then
     warn "this mutagen version doesn't support --template; falling back to raw output"
-    run mutagen sync list
+    run mutagen sync list "${sync_scope[@]}"
     return
   fi
 
@@ -250,6 +302,7 @@ cmd_st() {
 }
 
 cmd_watch() {
+  require_project
   trap 'tput cnorm 2>/dev/null || true; exit 0' INT TERM
   tput civis 2>/dev/null || true
   while true; do
@@ -261,7 +314,19 @@ cmd_watch() {
 }
 
 cmd_mon()    { run mutagen sync monitor "$@"; }
-cmd_why()    { run mutagen sync list --long "$@"; }
+# With an explicit session name, pass it straight through. With no args,
+# scope the detail view to the current project.
+cmd_why() {
+  if [ "$#" -gt 0 ]; then
+    run mutagen sync list --long "$@"
+    return
+  fi
+  if ! project_scope; then
+    warn_not_started
+    return 0
+  fi
+  run mutagen sync list --long "${sync_scope[@]}"
+}
 cmd_edit()   {
   locate_project
   if [ -z "$project_file" ]; then err "no project file found (create one with: ${SELF} init)"; fi
@@ -278,11 +343,17 @@ cmd_path()   {
 }
 cmd_daemon() { run mutagen daemon status 2>/dev/null || run mutagen daemon status || true; }
 
+# With explicit session names, operate on exactly those. With no args,
+# default to *this project's* sessions instead of every session on the daemon.
 generic_op() {
   local op="$1"; shift
   if [ "$#" -eq 0 ]; then
-    run mutagen sync "$op" --all
-    ok "${op} all sessions"
+    if ! project_scope; then
+      warn_not_started
+      return 0
+    fi
+    run mutagen sync "$op" "${sync_scope[@]}"
+    ok "${op} this project's sessions"
   else
     run mutagen sync "$op" "$@"
     ok "${op} $*"
@@ -296,7 +367,11 @@ cmd_reset()  { generic_op reset  "$@"; }
 
 cmd_pick() {
   need fzf
-  run mutagen sync list --template '{{range .}}{{.Name}}
+  if ! project_scope; then
+    warn_not_started
+    return 0
+  fi
+  run mutagen sync list "${sync_scope[@]}" --template '{{range .}}{{.Name}}
 {{end}}' | fzf --prompt="session > "
 }
 
@@ -393,10 +468,10 @@ _ferment() {
     'watch:re-render st every 2 seconds'
     'mon:mutagen sync monitor (raw stream)'
     'why:per-session details (conflicts, problems)'
-    'flush:flush sessions (default --all)'
-    'pause:pause sessions (default --all)'
-    'resume:resume sessions (default --all)'
-    'reset:reset sessions (default --all)'
+    'flush:flush sessions (default: this project)'
+    'pause:pause sessions (default: this project)'
+    'resume:resume sessions (default: this project)'
+    'reset:reset sessions (default: this project)'
     'pick:fzf-pick a session name'
     'edit:open project file in $EDITOR'
     'path:print absolute path of project file'

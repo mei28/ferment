@@ -12,10 +12,11 @@ last_call() {
   tail -n 1 "$STUB_MUTAGEN_LOG"
 }
 
-@test "flush with no args forwards --all" {
+@test "flush with no args scopes to the current project" {
+  ferment_start_project
   run_ferment flush
   [ "$status" -eq 0 ]
-  [[ "$(last_call)" == "sync flush --all" ]]
+  [[ "$(last_call)" == "sync flush --label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}" ]]
 }
 
 @test "flush <session> passes session through" {
@@ -24,23 +25,35 @@ last_call() {
   [[ "$(last_call)" == "sync flush my-session" ]]
 }
 
+@test "flush with no args warns and exits when there is no project file" {
+  run_ferment flush
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no project file"* ]]
+}
+
 @test "pause / resume / reset share the flush dispatch shape" {
+  ferment_start_project
+  local sel="--label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}"
+
   run_ferment pause
-  [[ "$(last_call)" == "sync pause --all" ]]
+  [[ "$(last_call)" == "sync pause $sel" ]]
 
   run_ferment resume
-  [[ "$(last_call)" == "sync resume --all" ]]
+  [[ "$(last_call)" == "sync resume $sel" ]]
 
   run_ferment reset
-  [[ "$(last_call)" == "sync reset --all" ]]
+  [[ "$(last_call)" == "sync reset $sel" ]]
 }
 
 @test "f and sync are aliases of flush" {
+  ferment_start_project
+  local sel="--label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}"
+
   run_ferment f
-  [[ "$(last_call)" == "sync flush --all" ]]
+  [[ "$(last_call)" == "sync flush $sel" ]]
 
   run_ferment sync
-  [[ "$(last_call)" == "sync flush --all" ]]
+  [[ "$(last_call)" == "sync flush $sel" ]]
 }
 
 @test "up requires a project file" {
@@ -75,6 +88,13 @@ last_call() {
   run_ferment why my-session
   [ "$status" -eq 0 ]
   [[ "$(last_call)" == "sync list --long my-session" ]]
+}
+
+@test "why with no args scopes to the current project" {
+  ferment_start_project
+  run_ferment why
+  [ "$status" -eq 0 ]
+  [[ "$(last_call)" == "sync list --long --label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}" ]]
 }
 
 @test "daemon delegates to mutagen daemon status" {
