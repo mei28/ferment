@@ -35,8 +35,8 @@ smoke:
     @PATH="$(pwd)/.stub:$PATH" ./bin/ferment version
     @PATH="$(pwd)/.stub:$PATH" ./bin/ferment help > /dev/null && echo "✓ help"
     @PATH="$(pwd)/.stub:$PATH" ./bin/ferment unknown 2>&1 | grep -q "unknown subcommand" && echo "✓ unknown subcommand handled"
-    @PATH="$(pwd)/.stub:$PATH" ./bin/ferment flush > /dev/null && echo "✓ flush --all"
-    @PATH="$(pwd)/.stub:$PATH" ./bin/ferment -v flush 2>&1 | grep -q 'mutagen sync flush --all' && echo "✓ -v traces commands"
+    @PATH="$(pwd)/.stub:$PATH" ./bin/ferment flush demo-session > /dev/null && echo "✓ flush <session>"
+    @PATH="$(pwd)/.stub:$PATH" ./bin/ferment -v flush demo-session 2>&1 | grep -q 'mutagen sync flush demo-session' && echo "✓ -v traces commands"
     @./bin/ferment completion bash | grep -q '^complete -F _ferment ferment' && echo "✓ completion bash"
     @./bin/ferment completion zsh  | grep -q '^#compdef ferment'             && echo "✓ completion zsh"
     @./bin/ferment completion fish | grep -q '^complete -c ferment'          && echo "✓ completion fish"
