@@ -13,8 +13,15 @@ teardown() { ferment_teardown; }
   [[ "$output" == *"NAME"* ]]
   [[ "$output" == *"myproj-code"* ]]
   [[ "$output" == *"myproj-assets"* ]]
-  [[ "$output" == *"Watching for changes"* ]]
+  [[ "$output" == *"Watching"* ]]
   [[ "$output" == *"Disconnected"* ]]
+}
+
+@test "st rebuilds endpoint URLs from protocol/user/host/path fields" {
+  run_ferment st
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/home/u/myproj"* ]]
+  [[ "$output" == *"user@host:/srv/p"* ]]
 }
 
 @test "st surfaces conflict count from template" {

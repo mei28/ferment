@@ -14,7 +14,28 @@ the project tries to follow [SemVer](https://semver.org/).
   `mutagen.yml`. `up` / `down` now rely on `mutagen project`'s
   auto-discovery and no longer pass `--project-file`.
 
+### Fixed
+- `ferment st` works again on mutagen 0.18. The old template referenced
+  `.Alpha.URL` / `.AlphaState.Problems`, which that release's API model
+  doesn't have, so every `st` silently fell back to mutagen's raw output.
+  The template now reads the endpoint's protocol/user/host/path fields and
+  ferment reassembles the display URL itself.
+- `st` columns line up. Widths are applied inside the color escapes now;
+  `printf %b` never padded, so STATUS / CFL / PRB drifted with content.
+
 ### Added
+- `ferment prune` (alias `gc`) — terminate sessions whose local endpoint
+  directory is gone, typically a git worktree removed without `ferment down`
+  first. Once the worktree is gone, so is the project file needed to
+  terminate its sessions. `-n` / `--dry-run` lists without terminating,
+  `-y` / `--yes` skips the confirmation prompt. Only endpoints that are
+  provably local and provably missing are touched.
+- `ferment up` in a linked git worktree derives a worktree-specific project
+  file from the main worktree's `mutagen.yml`: session names and beta URLs
+  gain a `-<branch>` suffix, so each worktree syncs to its own remote
+  directory instead of colliding with the main one. `alpha` and the base
+  file are left untouched. A project file you wrote yourself in the worktree
+  is used as-is. See SPEC §5.1.
 - `uninstall.sh` — counterpart to `install.sh`. Scans well-known prefixes
   (`FERMENT_PREFIX`, `~/.local/bin`, `~/bin`, `/usr/local/bin`, and
   `command -v ferment`), removes the binary and the completions

@@ -67,8 +67,10 @@ brew install ferment
 
 After that, `brew update && brew upgrade` keeps it fresh.
 
-**Dependency:** [mutagen](https://mutagen.io) ≥ 0.16 (required for the
-`--template` flag used by `ferment st`).
+**Dependency:** [mutagen](https://mutagen.io) ≥ 0.18. `ferment st` and
+`ferment prune` read `mutagen sync list --template` against the 0.18 API
+model; on older daemons the template is rejected and `st` falls back to
+mutagen's raw output (`prune` fails with a clear message).
 
 ## 30-second tour
 
@@ -87,8 +89,8 @@ ferment down             # stop everything
 
 ```
 NAME                    A   B   STATUS                CFL  PRB  ALPHA <-> BETA
-myproj-code             ✓   ✓   Watching for changes  0    0    .  <->  dev@host:/srv/myproj
-myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <-> dev@host:/srv/myproj/assets
+myproj-code             ✓   ✓   Watching              0    0    /home/u/myproj <-> dev@host:/srv/myproj
+myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/myproj/assets <-> dev@host:/srv/myproj/assets
 ```
 
 - **A / B**: connection state of alpha / beta (✓ connected, ✗ disconnected)
@@ -111,6 +113,7 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
 | `ferment why [session]` | per-session detail (`mutagen sync list --long`) |
 | `ferment flush [session]` | flush (defaults to `--all`) |
 | `ferment pause` / `resume` / `reset` | same shape as `flush` |
+| `ferment prune [-n\|-y]` | terminate sessions whose local directory is gone |
 | `ferment pick` | fzf-pick a session name and print it to stdout |
 | `ferment edit` | open project file in `$EDITOR` |
 | `ferment path` | print absolute path of the project file |
@@ -134,6 +137,47 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
   $ mutagen sync flush --all
   ✓ flush all sessions
   ```
+
+## Git worktrees
+
+Running `ferment up` inside a linked worktree would otherwise fight the main
+worktree: same session names, same beta path. Instead ferment derives a
+worktree-specific project file from the main worktree's `mutagen.yml` and
+writes it into the worktree, suffixing every session name and every beta URL
+with the branch name (`/` folded to `-`):
+
+```
+main worktree   proj-code         .  <->  dev@host:/srv/proj
+worktree feat/a proj-code-feat-a  .  <->  dev@host:/srv/proj-feat-a
+```
+
+So a worktree syncs to its own remote directory, and only the worktrees you
+actually run `up` in are synced at all. `alpha` is left as written — the
+derived file lives at the worktree root, so `.` still means this worktree.
+The base `mutagen.yml` is never modified.
+
+The derived file is regenerated on every `up`, so edits to the base file
+propagate. A worktree project file you wrote yourself (one that isn't a copy
+of the base and carries no `# ferment:worktree` marker) is left alone. If you
+track `mutagen.yml` in git, add it to `.gitignore` or expect the worktree to
+show up dirty.
+
+When a worktree is deleted without `ferment down`, its sessions survive with
+nothing on the local side — and the project file needed to terminate them is
+gone with the directory. `ferment prune` finds and terminates exactly those:
+
+```sh
+ferment prune -n     # list them, terminate nothing
+ferment prune        # list, then ask before terminating
+ferment prune -y     # no prompt (for scripts and worktree-removal hooks)
+```
+
+Only endpoints that are provably local and provably missing count as
+orphaned. A remote endpoint can be unreachable for a hundred boring reasons,
+so those are never touched.
+
+Mutagen creates the remote directory for a new worktree if its parent
+exists; if the parent doesn't, create it once over ssh.
 
 ## Shell completions
 

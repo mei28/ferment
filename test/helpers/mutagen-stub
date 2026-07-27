@@ -4,10 +4,17 @@
 # Behavior is controlled by env vars so individual tests can shape it
 # without rewriting the binary:
 #
-#   STUB_MUTAGEN_MODE   normal (default) | empty | unsupported
+#   STUB_MUTAGEN_MODE   normal (default) | empty | unsupported | orphans
 #       - normal      : `sync list --template` prints two canned rows
 #       - empty       : `sync list --template` prints nothing (no sessions)
 #       - unsupported : `--template` exits non-zero so ferment falls back
+#       - orphans     : rows whose local endpoints no longer exist, mixed
+#                       with a live local session and a remote-only one
+#
+# Row layout matches SESSION_TMPL in bin/ferment:
+#   name | a.proto a.user a.host a.path | b.proto b.user b.host b.path
+#        | a.connected b.connected | status | conflicts
+#        | a.scan a.transition b.scan b.transition problems
 #
 #   STUB_MUTAGEN_LOG    optional path; every invocation appends "$*" to it.
 #                       Tests use this to assert that the right args reached
@@ -40,10 +47,23 @@ if [ "${1:-}" = "sync" ] && [ "${2:-}" = "list" ]; then
     empty)
       : # template request: print nothing -> ferment shows "no sync sessions"
       ;;
+    live)
+      # A single session whose local endpoint really exists (the test's cwd).
+      printf 'live|Local|||%s|SSH|user|host|/srv/p|Y|Y|Watching|0|0|0|0|0\n' "$PWD"
+      ;;
+    orphans)
+      # Two sessions whose alpha directory is gone, one live local session
+      # (alpha is the test's cwd) and one purely remote session. Only the
+      # first two may ever be pruned.
+      printf 'gone-a|Local|||/nonexistent/ferment-test/wt-a|SSH|user|host|/srv/p-wt-a|N|N|Disconnected|0|0|0|0|0\n'
+      printf 'gone-b|Local|||/nonexistent/ferment-test/wt-b|SSH|user|host|/srv/p-wt-b|N|N|Disconnected|0|0|0|0|0\n'
+      printf 'live|Local|||%s|SSH|user|host|/srv/p|Y|Y|Watching|0|0|0|0|0\n' "$PWD"
+      printf 'remote-only|SSH|user|host|/nonexistent/ferment-test/remote|SSH|user|host2|/srv/p|Y|Y|Watching|0|0|0|0|0\n'
+      ;;
     normal|*)
       if [ -n "$has_template" ]; then
-        printf 'myproj-code|.|user@host:/srv/p|Y|Y|Watching for changes|0|0|0\n'
-        printf 'myproj-assets|./assets|user@host:/srv/p/assets|Y|N|Disconnected|1|0|2\n'
+        printf 'myproj-code|Local|||/home/u/myproj|SSH|user|host|/srv/p|Y|Y|Watching|0|0|0|0|0\n'
+        printf 'myproj-assets|Local|||/home/u/myproj/assets|SSH|user|host|/srv/p/assets|Y|N|Disconnected|1|0|0|1|1\n'
       else
         echo "Name: myproj-code"
         echo "Status: Watching for changes"

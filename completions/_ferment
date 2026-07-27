@@ -24,6 +24,7 @@ _ferment() {
     'pause:pause sessions (default --all)'
     'resume:resume sessions (default --all)'
     'reset:reset sessions (default --all)'
+    'prune:terminate sessions whose local directory is gone'
     'pick:fzf-pick a session name'
     'edit:open project file in $EDITOR'
     'path:print absolute path of project file'
@@ -46,6 +47,11 @@ _ferment() {
       case $line[1] in
         flush|f|sync|pause|resume|reset|why|long|detail|mon|monitor)
           _ferment_sessions
+          ;;
+        prune|gc)
+          _arguments \
+            '(-n --dry-run)'{-n,--dry-run}'[list orphans without terminating]' \
+            '(-y --yes)'{-y,--yes}'[terminate without confirmation]'
           ;;
         completion)
           _values 'shell' bash zsh fish

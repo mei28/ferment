@@ -65,8 +65,11 @@ brew install ferment
 
 以降は `brew update && brew upgrade` で更新されます。
 
-**依存**: [mutagen](https://mutagen.io) 0.16+ (`ferment st` が使う
-`--template` フラグのため)
+**依存**: [mutagen](https://mutagen.io) 0.18+。
+`ferment st` と `ferment prune` は `mutagen sync list --template` を
+0.18 の API モデルに対して読みます。
+それより古い daemon ではテンプレートが拒否され、`st` は mutagen の生出力に
+切り替わります（`prune` はその旨を表示して失敗します）。
 
 ## 5 秒チュートリアル
 
@@ -85,8 +88,8 @@ ferment down             # 停止
 
 ```
 NAME                    A   B   STATUS                CFL  PRB  ALPHA <-> BETA
-myproj-code             ✓   ✓   Watching for changes  0    0    .  <->  dev@host:/srv/myproj
-myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <-> dev@host:/srv/myproj/assets
+myproj-code             ✓   ✓   Watching              0    0    /home/u/myproj <-> dev@host:/srv/myproj
+myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/myproj/assets <-> dev@host:/srv/myproj/assets
 ```
 
 - **A / B**: alpha / beta の接続状態 (✓ / ✗)
@@ -112,6 +115,7 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
 | `ferment why [session]` | `mutagen sync list --long` |
 | `ferment flush [session]` | flush (省略時 `--all`) |
 | `ferment pause / resume / reset` | 同上 |
+| `ferment prune [-n\|-y]` | ローカル側が消えたセッションを terminate |
 | `ferment pick` | fzf でセッション 1 件選択 |
 | `ferment edit` | `$EDITOR` で project ファイル |
 | `ferment path` | project ファイルの絶対パス |
@@ -134,6 +138,50 @@ myproj-assets           ✓   ✗   Disconnected          0    1    ./assets <->
   $ mutagen sync flush --all
   ✓ flush all sessions
   ```
+
+## git worktree
+
+worktree の中でリポジトリの `mutagen.yml` をそのまま使うと、メインの worktree と
+セッション名も beta のパスも衝突します。
+そこで `ferment up` は、メイン worktree の `mutagen.yml` から
+その worktree 専用の project ファイルを生成し、worktree 内に書き出します。
+セッション名と beta の URL には、ブランチ名（`/` は `-` に正規化）が
+サフィックスとして付きます。
+
+```
+メイン worktree   proj-code         .  <->  dev@host:/srv/proj
+worktree feat/a   proj-code-feat-a  .  <->  dev@host:/srv/proj-feat-a
+```
+
+worktree ごとに別のリモートディレクトリへ同期されます。
+同期されるのは `up` を実行した worktree だけです。
+
+`alpha` は書き換えません。
+生成先が worktree のルートなので、`.` はその worktree を指したままになります。
+ベースの `mutagen.yml` も変更しません。
+
+生成は `up` のたびに行うので、ベース側の変更はそのまま反映されます。
+自分で書いた project ファイル（ベースのコピーでもなく、`# ferment:worktree`
+マーカーも持たないもの）はそのまま使われます。
+`mutagen.yml` を git 管理している場合は、`.gitignore` に入れるか、
+worktree が dirty になることを見込んでください。
+
+`ferment down` を実行しないまま worktree を削除すると、セッションだけが残ります。
+それを terminate するための project ファイルはディレクトリごと消えています。
+`ferment prune` は、この取り残されたセッションだけを見つけて terminate します。
+
+```sh
+ferment prune -n     # 一覧を出すだけ
+ferment prune        # 一覧を出して確認を取ってから terminate
+ferment prune -y     # 確認なし（スクリプトや worktree 削除フック向け）
+```
+
+孤児と判定するのは、ローカルであることと、実際に消えていることの両方が
+確認できたエンドポイントだけです。
+リモート側が到達不能な理由はいくらでもあるので、リモートには手を出しません。
+
+新しい worktree のリモートディレクトリは、親ディレクトリがあれば mutagen が作ります。
+親が無ければ、一度だけ ssh で作ってください。
 
 ## シェル補完
 

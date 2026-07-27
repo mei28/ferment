@@ -99,6 +99,7 @@ ${C_BOLD}Sync ops${C_RESET}
   ${C_CYAN}pause${C_RESET} [session]  pause     (defaults to --all)
   ${C_CYAN}resume${C_RESET} [session] resume    (defaults to --all)
   ${C_CYAN}reset${C_RESET} [session]  reset     (defaults to --all)
+  ${C_CYAN}prune${C_RESET} [-n|-y]    terminate sessions whose local dir is gone
   ${C_CYAN}pick${C_RESET}             fzf-pick a session name (to stdout)
 
 ${C_BOLD}Config${C_RESET}
@@ -109,6 +110,12 @@ ${C_BOLD}Config${C_RESET}
 
 ${C_BOLD}Global flags${C_RESET}
   ${C_CYAN}-v${C_RESET}, ${C_CYAN}--verbose${C_RESET}    echo each mutagen invocation before running it
+
+${C_BOLD}Git worktrees${C_RESET}
+  ${C_CYAN}up${C_RESET} inside a linked worktree derives its own project file from the
+  main worktree's mutagen.yml: session names and beta paths gain a
+  ${C_CYAN}-<branch>${C_RESET} suffix, so each worktree syncs to its own remote directory.
+  ${C_CYAN}prune${C_RESET} cleans up after worktrees that were removed without ${C_CYAN}down${C_RESET}.
 
 ${C_DIM}Suggested alias: alias f=${SELF}${C_RESET}
 EOF
@@ -206,8 +213,135 @@ _beta_ssh_hosts() {
       done | sort -u
 }
 
+# ---------- worktree derivation ----------
+#
+# Running `up` in a linked git worktree with the repository's own mutagen.yml
+# would collide with the main worktree: same session names, same beta path.
+# So ferment derives a per-worktree project file from the main worktree's
+# one — session names and beta paths gain a "-<slug>" suffix, and each
+# worktree ferments into its own remote directory.
+#
+# The derived file is written into the worktree itself rather than somewhere
+# private, which keeps `mutagen project`'s auto-discovery working, leaves
+# relative alpha paths resolving against the worktree root, and lets `down` /
+# `reload` / `edit` / `path` work with no special casing.
+
+WORKTREE_MARKER="# ferment:worktree"
+
+# Absolute path of the repository's main worktree; empty outside a repo.
+_main_worktree() {
+  command -v git >/dev/null 2>&1 || return 0
+  git worktree list --porcelain 2>/dev/null \
+    | awk '/^worktree /{ print substr($0, 10); exit }'
+}
+
+# Slug for the current linked worktree; empty in the main worktree or outside
+# a repository. Branch name with anything but [A-Za-z0-9._-] folded to "-";
+# a detached HEAD falls back to the worktree's directory name.
+_worktree_slug() {
+  local main top ref
+  main=$(_main_worktree)
+  [ -z "$main" ] && return 0
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ "$top" = "$main" ] && return 0
+  ref=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+  [ -z "$ref" ] && ref="$(basename "$top")"
+  printf '%s' "$ref" | tr '/' '-' | tr -c 'A-Za-z0-9._-' '-'
+  printf '\n'
+}
+
+_base_project_file() {
+  local main="$1"
+  if   [ -f "${main}/mutagen.yml"  ]; then printf '%s\n' "${main}/mutagen.yml"
+  elif [ -f "${main}/mutagen.yaml" ]; then printf '%s\n' "${main}/mutagen.yaml"
+  fi
+}
+
+# Copy <base> to <out>, suffixing every session name and every beta URL with
+# "-<slug>". alpha stays untouched: the derived file sits in the worktree
+# root, so "." still means this worktree.
+_derive_project_file() {
+  local base="$1" slug="$2" out="$3" tmp="${3}.ferment-tmp"
+  if ! awk -v slug="$slug" -v base="$base" -v marker="$WORKTREE_MARKER" '
+    BEGIN {
+      printf "%s %s — generated from %s; do not edit (run: ferment up)\n", marker, slug, base
+    }
+    /^sync:[[:space:]]*$/ { in_sync = 1; print; next }
+    in_sync && /^[^[:space:]]/ { in_sync = 0 }
+    in_sync && /^  [a-zA-Z0-9][^:]*:[[:space:]]*$/ {
+      name = $0
+      sub(/^[[:space:]]*/, "", name)
+      sub(/:.*$/, "", name)
+      if (name != "defaults") {
+        printf "  %s-%s:\n", name, slug
+        sessions++
+        next
+      }
+    }
+    /^[[:space:]]+beta:[[:space:]]*[^[:space:]]/ {
+      match($0, /^[[:space:]]*beta:[[:space:]]*/)
+      prefix = substr($0, 1, RLENGTH)
+      val    = substr($0, RLENGTH + 1)
+      sub(/[[:space:]]+$/, "", val)
+      quote = ""
+      if (val ~ /^".*"$/ || val ~ /^'"'"'.*'"'"'$/) {
+        quote = substr(val, 1, 1)
+        val   = substr(val, 2, length(val) - 2)
+      }
+      sub(/\/+$/, "", val)
+      printf "%s%s%s-%s%s\n", prefix, quote, val, slug, quote
+      next
+    }
+    { print }
+    END {
+      if (sessions == 0) {
+        printf "no sync sessions found in %s\n", base > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "$base" > "$tmp"; then
+    rm -f "$tmp"
+    err "cannot derive a worktree project file from ${base}"
+  fi
+  mv "$tmp" "$out"
+}
+
+# Make sure the project file `up` is about to start is the worktree-specific
+# one. Returns without touching anything outside a linked worktree.
+_prepare_worktree_project() {
+  local slug main base top out
+  slug=$(_worktree_slug)
+  [ -z "$slug" ] && return 0
+
+  # ferment only ever operates on cwd's project file, so derive at the
+  # worktree root and nowhere else.
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ "$(pwd -P)" = "$(cd "$top" && pwd -P)" ] || return 0
+
+  main=$(_main_worktree)
+  base=$(_base_project_file "$main")
+  [ -z "$base" ] && return 0
+
+  if [ -n "$project_file" ]; then
+    if head -n 1 "$project_file" | grep -q "^${WORKTREE_MARKER} "; then
+      : # ferment's own output — regenerate so base edits propagate
+    elif cmp -s "$project_file" "$base"; then
+      warn "this worktree carries a copy of ${base}; overwriting it with a worktree-specific project file"
+    else
+      info "using this worktree's own ${project_file} (not generated by ferment)"
+      return 0
+    fi
+  fi
+
+  out="${project_file:-mutagen.yml}"
+  _derive_project_file "$base" "$slug" "$out"
+  info "worktree '${slug}': derived ${out} from ${base}"
+  locate_project
+}
+
 cmd_up() {
   locate_project
+  _prepare_worktree_project
   if [ -z "$project_file" ]; then
     warn "no project file in cwd. Create one with: ${SELF} init"
     exit 1
@@ -266,14 +400,43 @@ cmd_reload() {
   cmd_up
 }
 
-# Pretty one-line status. Uses --template so column widths don't matter.
-cmd_st() {
-  local tmpl
-  tmpl='{{range .}}{{.Name}}|{{.Alpha.URL}}|{{.Beta.URL}}|{{if .Alpha.Connected}}Y{{else}}N{{end}}|{{if .Beta.Connected}}Y{{else}}N{{end}}|{{.Status}}|{{len .Conflicts}}|{{len .AlphaState.Problems}}|{{len .BetaState.Problems}}
+# ---------- session data ----------
+#
+# One pipe-separated row per session, shared by `st` and `prune`. Mutagen's
+# API model exposes each endpoint as protocol/user/host/path fields rather
+# than a pre-formatted URL string, so ferment reassembles the display URL
+# itself (_endpoint_url) and `prune` gets the raw path to stat.
+#
+# Fields, in order:
+#   name
+#   alpha: protocol user host path      beta: protocol user host path
+#   alpha connected (Y/N)               beta connected (Y/N)
+#   status (or "Paused")                conflict count
+#   alpha scan/transition problems      beta scan/transition problems
+SESSION_TMPL='{{range .}}{{.Name}}|{{.Alpha.Protocol}}|{{.Alpha.User}}|{{.Alpha.Host}}|{{.Alpha.Path}}|{{.Beta.Protocol}}|{{.Beta.User}}|{{.Beta.Host}}|{{.Beta.Path}}|{{if .Alpha.Connected}}Y{{else}}N{{end}}|{{if .Beta.Connected}}Y{{else}}N{{end}}|{{if .Paused}}Paused{{else}}{{.Status}}{{end}}|{{len .Conflicts}}|{{len .Alpha.ScanProblems}}|{{len .Alpha.TransitionProblems}}|{{len .Beta.ScanProblems}}|{{len .Beta.TransitionProblems}}
 {{end}}'
 
+_session_rows() { run mutagen sync list --template "$SESSION_TMPL" 2>/dev/null; }
+
+# Rebuild a displayable URL from the endpoint fields.
+_endpoint_url() {
+  local proto="$1" user="$2" host="$3" path="$4"
+  case "$proto" in
+    Local)  printf '%s' "$path" ;;
+    Docker) printf 'docker://%s%s' "$host" "$path" ;;
+    *)
+      if [ -n "$user" ]; then
+        printf '%s@%s:%s' "$user" "$host" "$path"
+      else
+        printf '%s:%s' "$host" "$path"
+      fi ;;
+  esac
+}
+
+# Pretty one-line status. Uses --template so column widths don't matter.
+cmd_st() {
   local out
-  if ! out=$(run mutagen sync list --template "$tmpl" 2>/dev/null); then
+  if ! out=$(_session_rows); then
     warn "this mutagen version doesn't support --template; falling back to raw output"
     run mutagen sync list
     return
@@ -287,38 +450,117 @@ cmd_st() {
   printf "%s%-24s %-3s %-3s %-26s %-4s %-4s %s%s\n" \
     "$C_BOLD" "NAME" "A" "B" "STATUS" "CFL" "PRB" "ALPHA <-> BETA" "$C_RESET"
 
-  while IFS='|' read -r name aurl burl ac bc status conflicts ap bp; do
+  while IFS='|' read -r name aproto auser ahost apath bproto buser bhost bpath \
+                        ac bc status conflicts asp atp bsp btp; do
     [ -z "$name" ] && continue
 
-    local ac_s bc_s cfl_s prb_s status_c
+    local aurl burl ac_s bc_s cfl_s prb_s status_c
+    aurl=$(_endpoint_url "$aproto" "$auser" "$ahost" "$apath")
+    burl=$(_endpoint_url "$bproto" "$buser" "$bhost" "$bpath")
     if [ "$ac" = "Y" ]; then ac_s="${C_GREEN}✓${C_RESET}"; else ac_s="${C_RED}✗${C_RESET}"; fi
     if [ "$bc" = "Y" ]; then bc_s="${C_GREEN}✓${C_RESET}"; else bc_s="${C_RED}✗${C_RESET}"; fi
 
+    # Columns are padded *inside* the color escapes: printf's %b can't apply
+    # a field width, and %-Ns would count the escape bytes as visible width.
     if [ "${conflicts:-0}" -gt 0 ] 2>/dev/null; then
-      cfl_s="${C_RED}${conflicts}${C_RESET}"
+      cfl_s="${C_RED}$(printf '%-4s' "$conflicts")${C_RESET}"
     else
-      cfl_s="${C_DIM}0${C_RESET}"
+      cfl_s="${C_DIM}$(printf '%-4s' 0)${C_RESET}"
     fi
 
-    local prb=$(( ${ap:-0} + ${bp:-0} ))
+    local prb=$(( ${asp:-0} + ${atp:-0} + ${bsp:-0} + ${btp:-0} ))
     if [ "$prb" -gt 0 ]; then
-      prb_s="${C_RED}${prb}${C_RESET}"
+      prb_s="${C_RED}$(printf '%-4s' "$prb")${C_RESET}"
     else
-      prb_s="${C_DIM}0${C_RESET}"
+      prb_s="${C_DIM}$(printf '%-4s' 0)${C_RESET}"
     fi
 
+    local status_p
+    status_p=$(printf '%-26s' "$status")
     case "$status" in
-      *atching*)                                     status_c="${C_GREEN}${status}${C_RESET}" ;;
+      *atching*)                                     status_c="${C_GREEN}${status_p}${C_RESET}" ;;
       *canning*|*taging*|*econciling*|*pplying*|*ransitioning*|*aving*)
-                                                     status_c="${C_YELLOW}${status}${C_RESET}" ;;
-      *aused*|*alted*|*isconnected*|*error*|*Error*) status_c="${C_RED}${status}${C_RESET}" ;;
-      *)                                             status_c="$status" ;;
+                                                     status_c="${C_YELLOW}${status_p}${C_RESET}" ;;
+      *aused*|*alted*|*isconnected*|*error*|*Error*) status_c="${C_RED}${status_p}${C_RESET}" ;;
+      *)                                             status_c="$status_p" ;;
     esac
 
     printf "%-24s %b   %b   %b %b %b %s %s<->%s %s\n" \
       "$name" "$ac_s" "$bc_s" "$status_c" "$cfl_s" "$prb_s" \
       "$aurl" "$C_DIM" "$C_RESET" "$burl"
   done <<< "$out"
+}
+
+# Terminate sessions whose local endpoint directory no longer exists — the
+# leftovers of a git worktree that was removed without `ferment down` first.
+# Once the worktree is gone its project file is gone too, so `mutagen project
+# terminate` can no longer reach those sessions.
+#
+# Only endpoints that are provably local and provably missing are considered:
+# a remote endpoint may be unreachable for a hundred boring reasons, and
+# guessing wrong here means terminating a session someone still wants.
+cmd_prune() {
+  local dry=0 assume_yes=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      -n|--dry-run) dry=1 ;;
+      -y|--yes)     assume_yes=1 ;;
+      *) err "unknown option for prune: ${arg}  (accepts -n/--dry-run, -y/--yes)" ;;
+    esac
+  done
+
+  local rows
+  if ! rows=$(_session_rows); then
+    err "mutagen sync list --template failed — prune needs mutagen >= 0.18"
+  fi
+
+  local names=() detail="" name aproto auser ahost apath bproto buser bhost bpath rest
+  while IFS='|' read -r name aproto auser ahost apath bproto buser bhost bpath rest; do
+    [ -z "$name" ] && continue
+    local gone=""
+    if _endpoint_gone "$aproto" "$apath"; then gone="$apath"; fi
+    if _endpoint_gone "$bproto" "$bpath"; then gone="${gone:+${gone}, }${bpath}"; fi
+    [ -z "$gone" ] && continue
+    names+=("$name")
+    detail="${detail}$(printf '    %-24s %s\n' "$name" "$gone")"$'\n'
+  done <<< "$rows"
+
+  if [ "${#names[@]}" -eq 0 ]; then
+    ok "no orphaned sessions"
+    return 0
+  fi
+
+  warn "orphaned sessions (local endpoint is gone):"
+  printf '%s' "$detail"
+
+  if [ "$dry" = "1" ]; then
+    info "dry run — nothing terminated"
+    return 0
+  fi
+
+  if [ "$assume_yes" != "1" ]; then
+    # Same prompting rules as cmd_up's SSH guard: ask on a terminal, refuse
+    # to guess in a script.
+    if [ -t 1 ] && [ -e /dev/tty ]; then
+      printf "  Terminate %d session(s)? [y/N] " "${#names[@]}" > /dev/tty
+      local ans
+      read -r ans < /dev/tty
+      case "$ans" in [Yy]*) ;; *) exit 1 ;; esac
+    else
+      err "refusing to terminate without confirmation — re-run with -y"
+    fi
+  fi
+
+  run mutagen sync terminate "${names[@]}"
+  ok "terminated ${#names[@]} orphaned session(s)"
+}
+
+# True when the endpoint is a local absolute path that no longer exists.
+_endpoint_gone() {
+  local proto="$1" path="$2"
+  [ "$proto" = "Local" ] || return 1
+  case "$path" in /*) ;; *) return 1 ;; esac
+  [ ! -d "$path" ]
 }
 
 cmd_watch() {
@@ -402,7 +644,7 @@ _ferment() {
   fi
 
   local subcmds="help version init up down reload st watch mon why \
-flush pause resume reset pick edit path daemon completion"
+flush pause resume reset prune pick edit path daemon completion"
   local global_flags="-v --verbose -h --help -V --version"
 
   # Walk all words before the cursor and pick the first non-flag token as
@@ -432,6 +674,9 @@ flush pause resume reset pick edit path daemon completion"
 {{end}}' 2>/dev/null)
         COMPREPLY=( $(compgen -W "$sessions" -- "$cur") )
       fi
+      ;;
+    prune|gc)
+      COMPREPLY=( $(compgen -W "-n --dry-run -y --yes" -- "$cur") )
       ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
@@ -469,6 +714,7 @@ _ferment() {
     'pause:pause sessions (default --all)'
     'resume:resume sessions (default --all)'
     'reset:reset sessions (default --all)'
+    'prune:terminate sessions whose local directory is gone'
     'pick:fzf-pick a session name'
     'edit:open project file in $EDITOR'
     'path:print absolute path of project file'
@@ -491,6 +737,11 @@ _ferment() {
       case $line[1] in
         flush|f|sync|pause|resume|reset|why|long|detail|mon|monitor)
           _ferment_sessions
+          ;;
+        prune|gc)
+          _arguments \
+            '(-n --dry-run)'{-n,--dry-run}'[list orphans without terminating]' \
+            '(-y --yes)'{-y,--yes}'[terminate without confirmation]'
           ;;
         completion)
           _values 'shell' bash zsh fish
@@ -541,6 +792,7 @@ complete -c ferment -n "__fish_use_subcommand" -a flush      -d "flush sessions"
 complete -c ferment -n "__fish_use_subcommand" -a pause      -d "pause sessions"
 complete -c ferment -n "__fish_use_subcommand" -a resume     -d "resume sessions"
 complete -c ferment -n "__fish_use_subcommand" -a reset      -d "reset sessions"
+complete -c ferment -n "__fish_use_subcommand" -a prune      -d "terminate orphaned sessions"
 complete -c ferment -n "__fish_use_subcommand" -a pick       -d "fzf-pick a session"
 complete -c ferment -n "__fish_use_subcommand" -a edit       -d "open project file"
 complete -c ferment -n "__fish_use_subcommand" -a path       -d "print project file path"
@@ -557,6 +809,9 @@ end
 complete -c ferment \
     -n "__fish_seen_subcommand_from flush f sync pause resume reset why long detail mon monitor" \
     -a "(__ferment_sessions)"
+
+complete -c ferment -n "__fish_seen_subcommand_from prune gc" -s n -l dry-run -d "List orphans without terminating"
+complete -c ferment -n "__fish_seen_subcommand_from prune gc" -s y -l yes     -d "Terminate without confirmation"
 
 complete -c ferment -n "__fish_seen_subcommand_from completion" -a bash -d "Bash"
 complete -c ferment -n "__fish_seen_subcommand_from completion" -a zsh  -d "Zsh"
@@ -607,6 +862,7 @@ case "$sub" in
   pause)                         cmd_pause "$@" ;;
   resume)                        cmd_resume "$@" ;;
   reset)                         cmd_reset "$@" ;;
+  prune|gc)                      cmd_prune "$@" ;;
   pick)                          cmd_pick ;;
   edit|e)                        cmd_edit ;;
   path)                          cmd_path ;;

@@ -24,6 +24,7 @@ complete -c ferment -n "__fish_use_subcommand" -a flush      -d "flush sessions"
 complete -c ferment -n "__fish_use_subcommand" -a pause      -d "pause sessions"
 complete -c ferment -n "__fish_use_subcommand" -a resume     -d "resume sessions"
 complete -c ferment -n "__fish_use_subcommand" -a reset      -d "reset sessions"
+complete -c ferment -n "__fish_use_subcommand" -a prune      -d "terminate orphaned sessions"
 complete -c ferment -n "__fish_use_subcommand" -a pick       -d "fzf-pick a session"
 complete -c ferment -n "__fish_use_subcommand" -a edit       -d "open project file"
 complete -c ferment -n "__fish_use_subcommand" -a path       -d "print project file path"
@@ -40,6 +41,9 @@ end
 complete -c ferment \
     -n "__fish_seen_subcommand_from flush f sync pause resume reset why long detail mon monitor" \
     -a "(__ferment_sessions)"
+
+complete -c ferment -n "__fish_seen_subcommand_from prune gc" -s n -l dry-run -d "List orphans without terminating"
+complete -c ferment -n "__fish_seen_subcommand_from prune gc" -s y -l yes     -d "Terminate without confirmation"
 
 complete -c ferment -n "__fish_seen_subcommand_from completion" -a bash -d "Bash"
 complete -c ferment -n "__fish_seen_subcommand_from completion" -a zsh  -d "Zsh"

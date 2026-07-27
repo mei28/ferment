@@ -17,7 +17,7 @@ _ferment() {
   fi
 
   local subcmds="help version init up down reload st watch mon why \
-flush pause resume reset pick edit path daemon completion"
+flush pause resume reset prune pick edit path daemon completion"
   local global_flags="-v --verbose -h --help -V --version"
 
   # Walk all words before the cursor and pick the first non-flag token as
@@ -47,6 +47,9 @@ flush pause resume reset pick edit path daemon completion"
 {{end}}' 2>/dev/null)
         COMPREPLY=( $(compgen -W "$sessions" -- "$cur") )
       fi
+      ;;
+    prune|gc)
+      COMPREPLY=( $(compgen -W "-n --dry-run -y --yes" -- "$cur") )
       ;;
     completion)
       COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
