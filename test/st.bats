@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 #
-# Covers cmd_st's template parsing and fall-backs.
+# Covers cmd_st's project scoping, template parsing and fall-backs.
 
 load helpers/common
 
-setup()    { ferment_setup; }
+setup()    { ferment_setup; ferment_start_project; }
 teardown() { ferment_teardown; }
 
 @test "st renders session rows from the templated output" {
@@ -22,6 +22,12 @@ teardown() { ferment_teardown; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"/home/u/myproj"* ]]
   [[ "$output" == *"user@host:/srv/p"* ]]
+}
+
+@test "st scopes the sync list to the current project's label" {
+  run_ferment st
+  [ "$status" -eq 0 ]
+  grep -q -- "--label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}" "$STUB_MUTAGEN_LOG"
 }
 
 @test "st surfaces conflict count from template" {
@@ -50,4 +56,18 @@ teardown() { ferment_teardown; }
     [ "$status" -eq 0 ]
     [[ "$output" == *"myproj-code"* ]]
   done
+}
+
+@test "st warns and exits when there is no project file" {
+  rm -f mutagen.yml mutagen.yml.lock
+  run_ferment st
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no project file"* ]]
+}
+
+@test "st reports the project is not started when there is no lock file" {
+  rm -f mutagen.yml.lock
+  run_ferment st
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not started"* ]]
 }

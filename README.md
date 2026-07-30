@@ -81,7 +81,7 @@ ferment edit             # edit alpha/beta for your environment
 ferment up               # start all syncs declared in the project file
 ferment st               # one-line color summary
 ferment watch            # live status, refreshes every 2 seconds (Ctrl-C to exit)
-ferment flush            # force-flush all sessions now
+ferment flush            # force-flush this project's sessions now
 ferment down             # stop everything
 ```
 
@@ -99,6 +99,13 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
 - **PRB**: alpha + beta problem count
 - **trailing columns**: alpha URL `<->` beta URL — at a glance, what is syncing where
 
+`st` (and `watch`, `why`, `pick`, and the no-argument `flush` / `pause` /
+`resume` / `reset`) are scoped to the current directory's project — they show
+and act on that project's sessions only, not every session on the daemon.
+Run them from a project directory; outside one, they warn and exit. Pass an
+explicit session name to `flush` / `pause` / `resume` / `reset` / `why` to
+act on that session regardless of the current project.
+
 ## Subcommand reference
 
 | Command | What it does |
@@ -111,7 +118,7 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
 | `ferment watch` | re-render `st` every 2 seconds |
 | `ferment mon` | raw `mutagen sync monitor` stream |
 | `ferment why [session]` | per-session detail (`mutagen sync list --long`) |
-| `ferment flush [session]` | flush (defaults to `--all`) |
+| `ferment flush [session]` | flush (defaults to this project's sessions) |
 | `ferment pause` / `resume` / `reset` | same shape as `flush` |
 | `ferment prune [-n\|-y]` | terminate sessions whose local directory is gone |
 | `ferment pick` | fzf-pick a session name and print it to stdout |
@@ -134,8 +141,8 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
   Sample output:
 
   ```
-  $ mutagen sync flush --all
-  ✓ flush all sessions
+  $ mutagen sync flush --label-selector io.mutagen.project=proj_abc123…
+  ✓ flush this project's sessions
   ```
 
 ## Git worktrees
@@ -175,6 +182,10 @@ ferment prune -y     # no prompt (for scripts and worktree-removal hooks)
 Only endpoints that are provably local and provably missing count as
 orphaned. A remote endpoint can be unreachable for a hundred boring reasons,
 so those are never touched.
+
+Unlike the other commands, `prune` is not scoped to the current project: what
+it looks for are sessions whose directory — and whose project file with it —
+is gone, so there is nothing left to identify a project by.
 
 Mutagen creates the remote directory for a new worktree if its parent
 exists; if the parent doesn't, create it once over ssh.

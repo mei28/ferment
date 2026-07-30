@@ -38,3 +38,16 @@ ferment_teardown() {
 run_ferment() {
   run "$FERMENT" "$@"
 }
+
+# Project identifier that a "started" test project advertises. Mirrors the
+# value `mutagen project start` writes to the lock file and stamps onto each
+# session as the io.mutagen.project label.
+FERMENT_TEST_PROJECT_ID="proj_testidentifier0000000000000"
+
+# Simulate a *started* project in the current work dir: a discoverable
+# project file plus the lock file that `mutagen project start` creates (its
+# contents are the project identifier used for scoping).
+ferment_start_project() {
+  : > mutagen.yml
+  printf '%s' "$FERMENT_TEST_PROJECT_ID" > mutagen.yml.lock
+}

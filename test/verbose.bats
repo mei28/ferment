@@ -6,19 +6,19 @@
 
 load helpers/common
 
-setup()    { ferment_setup; }
+setup()    { ferment_setup; ferment_start_project; }
 teardown() { ferment_teardown; }
 
 @test "-v before subcommand traces mutagen call" {
   run_ferment -v flush
   [ "$status" -eq 0 ]
-  [[ "$output" == *"mutagen sync flush --all"* ]]
+  [[ "$output" == *"mutagen sync flush --label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}"* ]]
 }
 
 @test "--verbose after subcommand also traces" {
   run_ferment flush --verbose
   [ "$status" -eq 0 ]
-  [[ "$output" == *"mutagen sync flush --all"* ]]
+  [[ "$output" == *"mutagen sync flush --label-selector io.mutagen.project=${FERMENT_TEST_PROJECT_ID}"* ]]
 }
 
 @test "without -v no trace line is emitted" {
@@ -31,5 +31,6 @@ teardown() { ferment_teardown; }
   run_ferment -v st
   [ "$status" -eq 0 ]
   [[ "$output" == *"myproj-code"* ]]
-  [[ "$output" == *"mutagen sync list --template"* ]]
+  [[ "$output" == *"mutagen sync list"* ]]
+  [[ "$output" == *"--template"* ]]
 }

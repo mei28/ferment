@@ -80,7 +80,7 @@ ferment edit             # alpha/beta を実環境に書き換える
 ferment up               # 全 sync を起動
 ferment st               # 1 行サマリ
 ferment watch            # 2 秒おきに自動更新 (Ctrl-C で抜ける)
-ferment flush            # 即時 flush (--all)
+ferment flush            # このプロジェクトのセッションを即時 flush
 ferment down             # 停止
 ```
 
@@ -101,6 +101,13 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
 「いま sync してるのか・止まってるのか・動きっぱなしか・反映途中か・どこからどこへ」
 が 1 行で全部読めます。
 
+`st`（および `watch` / `why` / `pick`、引数なしの `flush` / `pause` / `resume` / `reset`）は、
+カレントディレクトリのプロジェクトに閉じて動きます。
+daemon 上の全セッションではなく、そのプロジェクトのセッションだけを表示・操作します。
+プロジェクトディレクトリの外で実行すると、警告して終了します。
+`flush` / `pause` / `resume` / `reset` / `why` にセッション名を明示すると、
+カレントプロジェクトに関係なくそのセッションを対象にします。
+
 ## サブコマンド一覧
 
 | コマンド | 中身 |
@@ -113,7 +120,7 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
 | `ferment watch` | 2 秒ごとに更新 |
 | `ferment mon` | `mutagen sync monitor` (生ストリーム) |
 | `ferment why [session]` | `mutagen sync list --long` |
-| `ferment flush [session]` | flush (省略時 `--all`) |
+| `ferment flush [session]` | flush (省略時はこのプロジェクトのセッション) |
 | `ferment pause / resume / reset` | 同上 |
 | `ferment prune [-n\|-y]` | ローカル側が消えたセッションを terminate |
 | `ferment pick` | fzf でセッション 1 件選択 |
@@ -135,8 +142,8 @@ myproj-assets           ✓   ✗   Disconnected          0    1    /home/u/mypr
   出力例:
 
   ```
-  $ mutagen sync flush --all
-  ✓ flush all sessions
+  $ mutagen sync flush --label-selector io.mutagen.project=proj_abc123…
+  ✓ flush this project's sessions
   ```
 
 ## git worktree
@@ -179,6 +186,10 @@ ferment prune -y     # 確認なし（スクリプトや worktree 削除フッ�
 孤児と判定するのは、ローカルであることと、実際に消えていることの両方が
 確認できたエンドポイントだけです。
 リモート側が到達不能な理由はいくらでもあるので、リモートには手を出しません。
+
+`prune` は他のコマンドと違ってカレントプロジェクトに閉じません。
+探す対象が「project ファイルごと消えたディレクトリのセッション」なので、
+プロジェクトを特定する手がかり自体が残っていないからです。
 
 新しい worktree のリモートディレクトリは、親ディレクトリがあれば mutagen が作ります。
 親が無ければ、一度だけ ssh で作ってください。
